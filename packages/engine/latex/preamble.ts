@@ -169,6 +169,17 @@ interface PreambleFont { t1: boolean; fonts: FontSetup }
  *  PSNFSS's times.sty (all three), helvet.sty (\sfdefault, its scaled= option read by ot1phv.fd and the others as they load),
  *  courier.sty (\ttdefault) and palatino.sty (Palatino, with times.sty's sans and typewriter) */
 const FONT_PACKAGES = ["lmodern", "times", "helvet", "courier", "palatino"]
+/** packages that change nothing here (#71), with the only options each accepts: loaded silently then. Any other option
+ *  is rejected instead of discarded, so an option this pipeline does not model cannot silently change the output.
+ *  microtype is not one of them: its protrusion and expansion change the output, so it stays Unsupported. inputenc
+ *  only with utf8 (the pipeline reads UTF-8) */
+const NOOP_PACKAGES = new Map<string, readonly string[]>([
+  ["inputenc", ["utf8"]],
+  ["latexsym", []],
+  ["fixltx2e", []],
+  ["etex", []],
+  ["textcomp", []],
+])
 function fontPackage(name: string, f: FontSetup, options: string | null = null): FontSetup {
   if (options !== null && name !== "helvet") throw new Unsupported(`preamble: \\usepackage[${options}]{${name}}`)
   switch (name) {
@@ -340,7 +351,17 @@ export function readPreamble(src: string): Preamble {
   const paired: [string, string, string][] = [] // \DeclarePairedDelimiter{\cmd}{left}{right}
   for (const line of pre.split("\n").map((l) => l.trim()).filter(Boolean)) {
     if (/^\\documentclass\b/.test(line)) continue
-    if (line === "\\usepackage[utf8]{inputenc}") continue // UTF-8 is LaTeX's default input encoding
+    // packages whose effect the pipeline already has (inputenc: UTF-8 is LaTeX's default input encoding): loaded
+    // silently, with the options allowed for each (#71). Any other option is rejected rather than discarded: silently
+    // ignoring one can change the output. Other inputenc encodings would be misdecoded: Unsupported
+    const noop = line.match(/^\\usepackage(?:\[([^\]]*)\])?\{([a-z0-9]+)\}$/)
+    const allowedOptions = noop ? NOOP_PACKAGES.get(noop[2]) : undefined
+    if (noop && allowedOptions) {
+      const options = noop[1]?.split(",").map((o) => o.trim()).filter(Boolean) ?? []
+      if (!options.every((o) => allowedOptions.includes(o))) throw new Unsupported(`preamble: ${line}`)
+      continue
+    }
+    if (line === "\\usepackage{fontenc}") continue
     if (line === "{}") continue // a definition the expander took out
     if (memoir) {
       // (memoir with the font packages alone: what it loads itself, array, booktabs, nameref …, and its own versions of
